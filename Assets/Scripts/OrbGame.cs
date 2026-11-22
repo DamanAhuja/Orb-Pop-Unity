@@ -34,8 +34,17 @@ public class OrbGame : MonoBehaviour
         foreach (var tap in Taps())
         {
             if (over) { Restart(); return; }
-            if (Physics.Raycast(cam.ScreenPointToRay(tap), out var hit) && orbs.Contains(hit.transform))
-                Pop(hit.transform);
+            // Plain distance check, no physics: web builds strip engine parts nothing references,
+            // and CreatePrimitive's MeshCollider is one of them, so a raycast would hit nothing.
+            Vector3 at = cam.ScreenToWorldPoint(new Vector3(tap.x, tap.y, -cam.transform.position.z));
+            Transform hit = null;
+            float nearest = float.MaxValue;
+            foreach (var o in orbs)
+            {
+                float d = Vector2.Distance(at, o.position);
+                if (d <= o.localScale.x * 0.55f && d < nearest) { nearest = d; hit = o; }
+            }
+            if (hit != null) Pop(hit);
         }
         if (over) return;
 
@@ -79,6 +88,7 @@ public class OrbGame : MonoBehaviour
         // A flat quad with a glowing-orb texture. Sprites/Default is a shader Unity always ships;
         // the Standard shader would be left out of the build, since no scene material uses it.
         var orb = GameObject.CreatePrimitive(PrimitiveType.Quad).transform;
+        if (orb.TryGetComponent<Collider>(out var collider)) Destroy(collider); // not used (and may be missing in a web build)
         float size = Random.Range(1.0f, 1.6f);
         orb.localScale = Vector3.one * size;
         orb.position = World(Random.Range(0.12f, 0.88f), -0.08f);
@@ -118,7 +128,6 @@ public class OrbGame : MonoBehaviour
 
     IEnumerator Burst(Transform orb)
     {
-        Destroy(orb.GetComponent<Collider>());
         Vector3 start = orb.localScale;
         for (float t = 0; t < 1; t += Time.deltaTime * 6)
         {
@@ -159,6 +168,6 @@ public class OrbGame : MonoBehaviour
             return;
         }
         GUI.Label(new Rect(0, unit * 0.6f, Screen.width, unit * 1.6f), score.ToString(), big);
-        GUI.Label(new Rect(0, unit * 2.1f, Screen.width, unit), score == 0 && missed == 0 ? "Pop the orbs!" : new string('●', 5 - missed) + new string('○', missed), small);
+        GUI.Label(new Rect(0, unit * 2.1f, Screen.width, unit), score == 0 && missed == 0 ? "Pop the orbs!" : $"Misses {missed}/5", small);
     }
 }
