@@ -11,7 +11,7 @@ public class OrbGame : MonoBehaviour
 {
     enum State { Title, Playing, Over }
 
-    class Orb { public Transform t; public int color; public float size, age, phase, x0; }
+    class Orb { public Transform t; public int color; public bool bomb; public float size, age, phase, x0, speed, sway, swayRate; }
     class Bit { public Transform t; public Renderer r; public Material m; public Vector3 v; public Color c; public float age, life, size, grow; public bool expand; }
     class Floater { public Vector3 at; public string text; public Color c; public float age; }
 
@@ -20,7 +20,7 @@ public class OrbGame : MonoBehaviour
         new Color(0.65f, 0.86f, 0.36f), new Color(0.42f, 0.66f, 1f), new Color(0.78f, 0.57f, 0.95f),
         new Color(0.98f, 0.78f, 0.31f), new Color(1f, 0.45f, 0.55f), new Color(0.35f, 0.9f, 0.85f),
     };
-    static readonly Color Pink = new Color(1f, 0.45f, 0.6f), Gold = new Color(1f, 0.84f, 0.35f);
+    static readonly Color Pink = new Color(1f, 0.45f, 0.6f), Gold = new Color(1f, 0.84f, 0.35f), BombRed = new Color(1f, 0.28f, 0.22f);
     const int MaxLives = 5;
     const float ComboWindow = 0.9f;
 
@@ -29,7 +29,7 @@ public class OrbGame : MonoBehaviour
     Shader shader;
     Mesh quad;
     Texture2D[] orbTex;
-    Texture2D lifeTex, dotTex, ringTex, bgTex, vignette, buttonTex, panelTex;
+    Texture2D bombTex, lifeTex, dotTex, ringTex, bgTex, vignette, buttonTex, panelTex;
     Transform bg;
     readonly List<Orb> orbs = new List<Orb>();
     readonly List<Bit> bits = new List<Bit>(), spare = new List<Bit>();
@@ -39,11 +39,11 @@ public class OrbGame : MonoBehaviour
     State state = State.Title;
     int score, best, lives, popped, combo;
     bool newBest;
-    float spawnIn, lastPop = -9, shake, flash, overAt, lifeLostAt = -9, scorePunch, lastSpawnX = 0.5f;
+    float playTime, spawnIn, lastPop = -9, shake, flash, overAt, lifeLostAt = -9, scorePunch, lastSpawnX = 0.5f;
 
     AudioSource[] voices;
     int voice;
-    AudioClip sPop, sMiss, sOver, sBest;
+    AudioClip sPop, sMiss, sOver, sBest, sBomb;
 
     GUIStyle big, mid, small, button;
 
@@ -61,6 +61,7 @@ public class OrbGame : MonoBehaviour
         orbTex = new Texture2D[Palette.Length];
         for (int i = 0; i < Palette.Length; i++) orbTex[i] = OrbTexture(Palette[i]);
         lifeTex = OrbTexture(Pink);
+        bombTex = BombTexture();
         dotTex = DotTexture();
         ringTex = RingTexture();
         bgTex = BackgroundTexture();
@@ -90,39 +91,50 @@ public class OrbGame : MonoBehaviour
             float nearest = float.MaxValue;
             foreach (var o in orbs)
             {
+                // Orbs get a small margin for fingers; bombs only count a tap that's clearly on them,
+                // and when a tap touches both, the orb wins.
                 float d = Vector2.Distance(at, o.t.position);
-                if (d <= o.size * 0.5f + 0.18f && d < nearest) { nearest = d; hit = o; } // a little forgiving for fingers
+                float reach = o.bomb ? o.size * 0.42f : o.size * 0.5f + 0.08f;
+                float rank = d + (o.bomb ? 0.5f : 0);
+                if (d <= reach && rank < nearest) { nearest = rank; hit = o; }
             }
             if (state == State.Title) { if (hit != null) Pop(hit, false); StartGame(); break; }
-            if (hit != null) Pop(hit, true);
+            if (hit == null) { if (combo > 0) BreakCombo(at); }   // tapping empty space breaks the combo
+            else if (hit.bomb) HitBomb(hit);
+            else Pop(hit, true);
         }
 
         // Spawning: ambient orbs on the title screen, the real game while playing.
+        // Difficulty rises with time played and doesn't level off until it's very hard:
+        // about 1.4 orbs a second at the start, 2.4 at one minute, 5 at two minutes, and faster ones.
+        if (state == State.Playing) playTime += dt;
         spawnIn -= dt;
         if (spawnIn <= 0 && state != State.Over)
         {
             Spawn();
-            spawnIn = state == State.Playing ? Mathf.Max(0.34f, 1.05f - popped * 0.018f) : 0.9f;
+            if (state == State.Playing && playTime > 25 && Random.value < Mathf.Min(0.45f, (playTime - 25) / 150)) Spawn();
+            spawnIn = state == State.Playing ? Mathf.Max(0.2f, 0.72f * Mathf.Exp(-playTime / 80)) : 0.9f;
         }
 
-        float speed = state == State.Playing ? Mathf.Min(4.2f, 1.4f + popped * 0.035f) : 0.8f;
+        float speed = state == State.Playing ? Mathf.Min(9f, 1.6f + playTime * 0.045f) : 0.8f;
         float top = World(0, 1).y;
         for (int i = orbs.Count - 1; i >= 0; i--)
         {
             var o = orbs[i];
             o.age += dt;
             var p = o.t.position;
-            p.y += speed * dt;
-            p.x = o.x0 + Mathf.Sin(o.age * 1.7f + o.phase) * 0.22f;
+            p.y += speed * o.speed * dt;
+            p.x = o.x0 + Mathf.Sin(o.age * o.swayRate + o.phase) * o.sway;
             o.t.position = p;
             // Pop in with a little overshoot, then breathe gently.
             float grow = EaseOutBack(Mathf.Clamp01(o.age / 0.25f));
-            o.t.localScale = Vector3.one * o.size * 1.4f * grow * (1 + Mathf.Sin(o.age * 5 + o.phase) * 0.035f);
+            float pulse = o.bomb ? Mathf.Sin(o.age * 9) * 0.06f : Mathf.Sin(o.age * 5 + o.phase) * 0.035f;
+            o.t.localScale = Vector3.one * o.size * 1.4f * grow * (1 + pulse);
             if (p.y > top + o.size * 0.7f)
             {
                 orbs.RemoveAt(i);
                 Destroy(o.t.gameObject);
-                if (state == State.Playing) LoseLife(new Vector3(p.x, top - 0.6f, 0));
+                if (state == State.Playing && !o.bomb) LoseLife(new Vector3(p.x, top - 0.6f, 0), "Miss");
             }
         }
 
@@ -160,6 +172,7 @@ public class OrbGame : MonoBehaviour
         foreach (var o in orbs) { Burst(o, false); Destroy(o.t.gameObject); }
         orbs.Clear();
         score = popped = combo = 0;
+        playTime = 0;
         lives = MaxLives;
         newBest = false;
         spawnIn = 0.6f;
@@ -172,8 +185,20 @@ public class OrbGame : MonoBehaviour
         for (int tries = 0; tries < 3 && Mathf.Abs(x - lastSpawnX) < 0.18f; tries++) x = Random.Range(0.12f, 0.88f);
         lastSpawnX = x;
 
-        var o = new Orb { size = Random.Range(1.0f, 1.45f), phase = Random.Range(0f, 6.3f), color = Random.Range(0, Palette.Length) };
-        o.t = Quad("Orb", orbTex[o.color], 0).transform;
+        bool playing = state == State.Playing;
+        float hard = playing ? Mathf.Clamp01(playTime / 150) : 0;   // 0 at the start, 1 after two and a half minutes
+        var o = new Orb
+        {
+            size = Random.Range(1.0f, 1.45f) * Mathf.Lerp(1, 0.62f, hard),
+            phase = Random.Range(0f, 6.3f),
+            color = Random.Range(0, Palette.Length),
+            speed = playing ? Random.Range(0.85f, 1.15f + hard * 0.35f) : 1,
+            sway = Random.Range(0.12f, 0.22f + hard * 0.7f),
+            swayRate = Random.Range(1.4f, 1.8f + hard * 1.6f),
+            bomb = playing && playTime > 12 && Random.value < Mathf.Min(0.25f, 0.08f + (playTime - 12) * 0.0015f),
+        };
+        if (o.bomb) o.speed *= 0.85f;
+        o.t = Quad(o.bomb ? "Bomb" : "Orb", o.bomb ? bombTex : orbTex[o.color], 0).transform;
         o.t.position = World(x, 0) + Vector3.down * o.size * 0.6f;
         o.x0 = o.t.position.x;
         o.t.localScale = Vector3.zero;
@@ -189,7 +214,7 @@ public class OrbGame : MonoBehaviour
 
         combo = Time.time - lastPop < ComboWindow ? combo + 1 : 1;
         lastPop = Time.time;
-        int mult = Mathf.Min(5, 1 + (combo - 1) / 4);  // x2 after 5 quick pops, x3 after 9, ...
+        int mult = Mathf.Min(3, 1 + (combo - 1) / 8);  // x2 after 9 quick pops, x3 after 17
         score += mult;
         popped++;
         scorePunch = 1;
@@ -198,7 +223,7 @@ public class OrbGame : MonoBehaviour
         if (!newBest && best > 0 && score > best) { newBest = true; Play(sBest, 1, 0.5f); floaters.Add(new Floater { at = o.t.position + Vector3.up * 0.6f, text = "New best!", c = Gold }); }
     }
 
-    void LoseLife(Vector3 at)
+    void LoseLife(Vector3 at, string why)
     {
         lives--;
         combo = 0;
@@ -206,8 +231,26 @@ public class OrbGame : MonoBehaviour
         shake = Mathf.Max(shake, 0.18f);
         flash = 0.45f;
         Play(sMiss, 1, 0.6f);
-        floaters.Add(new Floater { at = at, text = "Miss", c = new Color(1f, 0.45f, 0.45f) });
+        floaters.Add(new Floater { at = at, text = why, c = new Color(1f, 0.45f, 0.45f) });
         if (lives <= 0) GameOver();
+    }
+
+    void HitBomb(Orb o)
+    {
+        Vector3 at = o.t.position;
+        orbs.Remove(o);
+        Burst(o, true);
+        Destroy(o.t.gameObject);
+        Play(sBomb, 1, 0.8f);
+        LoseLife(at, "Bomb!");
+        shake = 0.4f;
+        flash = 0.7f;
+    }
+
+    void BreakCombo(Vector3 at)
+    {
+        if (combo >= 3) floaters.Add(new Floater { at = at, text = "Combo lost", c = new Color(1, 1, 1, 0.6f) });
+        combo = 0;
     }
 
     void GameOver()
@@ -227,8 +270,8 @@ public class OrbGame : MonoBehaviour
     void Burst(Orb o, bool full)
     {
         Vector3 at = o.t.position;
-        Color c = Palette[o.color];
-        int n = full ? 12 : 6;
+        Color c = o.bomb ? BombRed : Palette[o.color];
+        int n = full ? (o.bomb ? 22 : 12) : 6;
         for (int i = 0; i < n; i++)
         {
             float a = Random.Range(0f, Mathf.PI * 2);
@@ -244,7 +287,7 @@ public class OrbGame : MonoBehaviour
         ring.expand = true; ring.c = c; ring.size = o.size * 0.9f; ring.grow = 1.4f; ring.life = 0.35f;
 
         if (!full) return;
-        var flashBit = GetBit(orbTex[o.color], 1);
+        var flashBit = GetBit(o.bomb ? bombTex : orbTex[o.color], 1);
         flashBit.t.position = at;
         flashBit.expand = true; flashBit.c = Color.white; flashBit.size = o.size * 1.4f; flashBit.grow = 0.5f; flashBit.life = 0.14f;
     }
@@ -349,8 +392,11 @@ public class OrbGame : MonoBehaviour
         {
             Text(new Rect(0, Screen.height * 0.26f, Screen.width, unit * 2.2f), "Orb Pop", Scaled(big, 1.5f), Color.white);
             Text(new Rect(0, Screen.height * 0.26f + unit * 2.3f, Screen.width, unit), "Pop the orbs before they float away", small, new Color(1, 1, 1, 0.75f));
-            Text(new Rect(0, Screen.height * 0.26f + unit * 3.2f, Screen.width, unit), "Quick pops in a row build a combo", small, new Color(1, 1, 1, 0.75f));
-            if (best > 0) Text(new Rect(0, Screen.height * 0.26f + unit * 4.6f, Screen.width, unit), $"High score  {best}", mid, Gold);
+            Text(new Rect(0, Screen.height * 0.26f + unit * 3.0f, Screen.width, unit), "Quick pops in a row build a combo", small, new Color(1, 1, 1, 0.75f));
+            float iy = Screen.height * 0.26f + unit * 3.85f, isz = unit * 0.8f;
+            GUI.DrawTexture(new Rect(Screen.width / 2f - unit * 4.6f, iy + (unit - isz) / 2, isz, isz), bombTex);
+            Text(new Rect(Screen.width / 2f - unit * 3.6f, iy, unit * 8.2f, unit), "Don't tap the spiky bombs!", Scaled(small, 1), BombRed);
+            if (best > 0) Text(new Rect(0, Screen.height * 0.26f + unit * 5.2f, Screen.width, unit), $"High score  {best}", mid, Gold);
             Text(new Rect(0, Screen.height * 0.72f, Screen.width, unit), "Tap to start", mid, new Color(1, 1, 1, 0.55f + 0.45f * Mathf.Sin(Time.time * 4)));
             return;
         }
@@ -360,7 +406,7 @@ public class OrbGame : MonoBehaviour
             Text(new Rect(0, top, Screen.width, unit * 1.8f), score.ToString(), Scaled(big, 1 + scorePunch * 0.25f), Color.white);
             Text(new Rect(0, top + unit * 1.7f, Screen.width, unit * 0.8f), $"Best {Mathf.Max(best, score)}", small, newBest ? Gold : new Color(1, 1, 1, 0.55f));
             DrawLives(unit, top + unit * 2.7f);
-            int mult = Mathf.Min(5, 1 + (combo - 1) / 4);
+            int mult = Mathf.Min(3, 1 + (combo - 1) / 8);
             if (combo >= 2 && Time.time - lastPop < ComboWindow)
                 Text(new Rect(0, top + unit * 3.6f, Screen.width, unit), mult > 1 ? $"Combo {combo}  x{mult}" : $"Combo {combo}", small, Gold);
             return;
@@ -511,6 +557,22 @@ public class OrbGame : MonoBehaviour
         return o;
     });
 
+    // A dark spiky ball with a glowing red rim, so it reads as "don't touch" next to the bright orbs.
+    static Texture2D BombTexture() => Make(128, 128, (dx, dy, d) =>
+    {
+        float a = Mathf.Atan2(dy, dx);
+        float r = 0.58f + 0.17f * Mathf.Pow(Mathf.Max(0, Mathf.Cos(a * 8)), 6);   // eight spikes
+        float inside = Mathf.Clamp01((r - d) / 0.025f);
+        float rim = Mathf.SmoothStep(r - 0.16f, r, d);
+        Color body = Color.Lerp(new Color(0.16f, 0.08f, 0.12f), BombRed, rim * 0.9f);
+        float spot = Mathf.Clamp01(1 - Vector2.Distance(new Vector2(dx, dy), new Vector2(-0.2f, 0.22f)) / 0.15f);
+        body = Color.Lerp(body, new Color(1, 0.8f, 0.75f), spot * spot * 0.6f);
+        float glow = 0.55f * Mathf.Pow(Mathf.Clamp01(1 - (d - r) / (1 - r)), 2);
+        Color o = Color.Lerp(BombRed, body, inside);
+        o.a = Mathf.Max(inside, glow);
+        return o;
+    });
+
     static Texture2D DotTexture() => Make(32, 32, (dx, dy, d) => new Color(1, 1, 1, Mathf.Pow(Mathf.Clamp01(1 - d), 1.6f)));
 
     static Texture2D RingTexture() => Make(128, 128, (dx, dy, d) => new Color(1, 1, 1, Mathf.Clamp01(1 - Mathf.Abs(d - 0.85f) / 0.08f)));
@@ -577,6 +639,14 @@ public class OrbGame : MonoBehaviour
             int i = Mathf.Min(2, (int)(t / 0.2f));
             float lt = t - i * 0.2f;
             return Mathf.Sin(2 * Mathf.PI * notes[i] * t) * Mathf.Exp(-lt * (i == 2 ? 4 : 9)) * (1 - Mathf.Exp(-lt * 300)) * 0.5f;
+        });
+
+        // A low boom for tapping a bomb.
+        float lp = 0;
+        sBomb = Synth("bomb", 0.8f, t =>
+        {
+            lp += (Noise() - lp) * 0.06f;
+            return (lp * 2.2f + Mathf.Sin(Sweep(t, 120, 45, 8)) * 0.7f) * Mathf.Exp(-t * 5) * (1 - Mathf.Exp(-t * 600));
         });
 
         // A bright two-note chime for beating the high score.
