@@ -1,7 +1,8 @@
 # Orb Pop (Unity)
 
 A small touch game made in Unity 6 (6000.2.11f1): glowing orbs float up, tap them before they drift
-away. Five misses and it's over; your best score is saved.
+away. Quick pops in a row build a combo (x2, x3, ...). Five misses and it's over: the game-over screen
+shows your score and the high score (saved on the device), with a Restart button.
 
 - **On desktop:** open the folder in Unity Hub, open `Assets/Scenes/Main.unity`, press Play.
 - The project's platform is set to **Android**, like a phone game.
