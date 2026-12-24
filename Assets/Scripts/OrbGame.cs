@@ -391,7 +391,7 @@ public class OrbGame : MonoBehaviour
         if (state == State.Title)
         {
             Text(new Rect(0, Screen.height * 0.26f, Screen.width, unit * 2.2f), "Orb Pop", Scaled(big, 1.5f), Color.white);
-            Text(new Rect(0, Screen.height * 0.26f + unit * 2.3f, Screen.width, unit), "Pop the orbs before they float away", small, new Color(1, 1, 1, 0.75f));
+            Text(new Rect(0, Screen.height * 0.26f + unit * 2.3f, Screen.width, unit), "Pop the orbs before they drift away", small, new Color(1, 1, 1, 0.75f));
             Text(new Rect(0, Screen.height * 0.26f + unit * 3.0f, Screen.width, unit), "Quick pops in a row build a combo", small, new Color(1, 1, 1, 0.75f));
             float iy = Screen.height * 0.26f + unit * 3.85f, isz = unit * 0.8f;
             GUI.DrawTexture(new Rect(Screen.width / 2f - unit * 4.6f, iy + (unit - isz) / 2, isz, isz), bombTex);
