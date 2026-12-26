@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Networking;
 
 // Orb Pop: glowing orbs float up from the bottom. Tap them before they drift away.
 // Five misses and it's over; your best score is saved. Made for touch screens; a mouse works too.
@@ -15,13 +17,27 @@ public class OrbGame : MonoBehaviour
     class Bit { public Transform t; public Renderer r; public Material m; public Vector3 v; public Color c; public float age, life, size, grow; public bool expand; }
     class Floater { public Vector3 at; public string text; public Color c; public float age; }
 
-    static readonly Color[] Palette =
+    // Remix knobs (olive.json): Olive serves the values as olive-knobs.json next to the page. Missing
+    // fields keep these defaults, so the game plays the same when it isn't remixed or runs elsewhere.
+    [System.Serializable]
+    class Knobs
+    {
+        public string title = "Pop the orbs before they drift away";
+        public string colour = "#a6db5c";
+        public bool rainbow = true;
+        public float speed = 1;
+        public int lives = 5;
+    }
+    Knobs knobs = new Knobs();
+
+    static readonly Color[] Rainbow =
     {
         new Color(0.65f, 0.86f, 0.36f), new Color(0.42f, 0.66f, 1f), new Color(0.78f, 0.57f, 0.95f),
         new Color(0.98f, 0.78f, 0.31f), new Color(1f, 0.45f, 0.55f), new Color(0.35f, 0.9f, 0.85f),
     };
+    Color[] Palette = Rainbow;
     static readonly Color Pink = new Color(1f, 0.45f, 0.6f), Gold = new Color(1f, 0.84f, 0.35f), BombRed = new Color(1f, 0.28f, 0.22f);
-    const int MaxLives = 5;
+    int MaxLives => Mathf.Clamp(knobs.lives, 1, 9);
     const float ComboWindow = 0.9f;
 
     Camera cam;
@@ -58,8 +74,8 @@ public class OrbGame : MonoBehaviour
         shader = Shader.Find("Sprites/Default");
         quad = QuadMesh();
 
-        orbTex = new Texture2D[Palette.Length];
-        for (int i = 0; i < Palette.Length; i++) orbTex[i] = OrbTexture(Palette[i]);
+        MakeOrbTextures();
+        StartCoroutine(LoadKnobs());
         lifeTex = OrbTexture(Pink);
         bombTex = BombTexture();
         dotTex = DotTexture();
@@ -113,10 +129,10 @@ public class OrbGame : MonoBehaviour
         {
             Spawn();
             if (state == State.Playing && playTime > 25 && Random.value < Mathf.Min(0.45f, (playTime - 25) / 150)) Spawn();
-            spawnIn = state == State.Playing ? Mathf.Max(0.2f, 0.72f * Mathf.Exp(-playTime / 80)) : 0.9f;
+            spawnIn = (state == State.Playing ? Mathf.Max(0.2f, 0.72f * Mathf.Exp(-playTime / 80)) : 0.9f) / knobs.speed;
         }
 
-        float speed = state == State.Playing ? Mathf.Min(9f, 1.6f + playTime * 0.045f) : 0.8f;
+        float speed = (state == State.Playing ? Mathf.Min(9f, 1.6f + playTime * 0.045f) : 0.8f) * knobs.speed;
         float top = World(0, 1).y;
         for (int i = orbs.Count - 1; i >= 0; i--)
         {
@@ -151,6 +167,37 @@ public class OrbGame : MonoBehaviour
         flash = Mathf.Max(0, flash - dt * 2.5f);
         scorePunch = Mathf.Max(0, scorePunch - dt * 5);
         cam.transform.position = camHome + (Vector3)(Random.insideUnitCircle * shake);
+    }
+
+    void MakeOrbTextures()
+    {
+        Palette = Rainbow;
+        if (!knobs.rainbow && ColorUtility.TryParseHtmlString(knobs.colour, out var c)) Palette = new[] { c };
+        orbTex = new Texture2D[Palette.Length];
+        for (int i = 0; i < Palette.Length; i++) orbTex[i] = OrbTexture(Palette[i]);
+    }
+
+    // Reads olive-knobs.json from next to the page (web builds on Olive). Anywhere else it's simply not there.
+    IEnumerator LoadKnobs()
+    {
+        if (Application.platform != RuntimePlatform.WebGLPlayer || string.IsNullOrEmpty(Application.absoluteURL)) yield break;
+        var url = new System.Uri(new System.Uri(Application.absoluteURL), "olive-knobs.json").ToString();
+        using (var req = UnityWebRequest.Get(url))
+        {
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success) yield break;
+            try { JsonUtility.FromJsonOverwrite(req.downloadHandler.text, knobs); }
+            catch (System.Exception) { yield break; }
+        }
+        knobs.speed = Mathf.Clamp(knobs.speed, 0.5f, 2f);
+        MakeOrbTextures();
+        // Orbs already on the title screen take the new colours too.
+        foreach (var o in orbs)
+        {
+            if (o.bomb) continue;
+            o.color %= Palette.Length;
+            o.t.GetComponent<Renderer>().material.mainTexture = orbTex[o.color];
+        }
     }
 
     // Touches on a phone, clicks on a computer.
@@ -391,7 +438,7 @@ public class OrbGame : MonoBehaviour
         if (state == State.Title)
         {
             Text(new Rect(0, Screen.height * 0.26f, Screen.width, unit * 2.2f), "Orb Pop", Scaled(big, 1.5f), Color.white);
-            Text(new Rect(0, Screen.height * 0.26f + unit * 2.3f, Screen.width, unit), "Pop the orbs before they drift away", small, new Color(1, 1, 1, 0.75f));
+            Text(new Rect(0, Screen.height * 0.26f + unit * 2.3f, Screen.width, unit), knobs.title, small, new Color(1, 1, 1, 0.75f));
             Text(new Rect(0, Screen.height * 0.26f + unit * 3.0f, Screen.width, unit), "Quick pops in a row build a combo", small, new Color(1, 1, 1, 0.75f));
             float iy = Screen.height * 0.26f + unit * 3.85f, isz = unit * 0.8f;
             GUI.DrawTexture(new Rect(Screen.width / 2f - unit * 4.6f, iy + (unit - isz) / 2, isz, isz), bombTex);

@@ -1,0 +1,9 @@
+{
+  "knobs": [
+    {"id": "title", "label": "Start screen text", "type": "text", "max": 60, "default": "Pop the orbs before they drift away"},
+    {"id": "rainbow", "label": "Rainbow orbs", "type": "toggle", "default": true},
+    {"id": "colour", "label": "Orb colour (when rainbow is off)", "type": "color", "default": "#a6db5c"},
+    {"id": "speed", "label": "Speed", "type": "number", "min": 0.5, "max": 2, "step": 0.1, "default": 1},
+    {"id": "lives", "label": "Lives", "type": "number", "min": 1, "max": 9, "default": 5}
+  ]
+}
