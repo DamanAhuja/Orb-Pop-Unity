@@ -11,6 +11,10 @@ using UnityEngine.Networking;
 // shader (the Standard shader is left out of the build when no scene material uses it).
 public class OrbGame : MonoBehaviour
 {
+    // Settings Olive finds by itself for remixes (no olive.json entry needed).
+    [Range(0.5f, 2f)] public float orbSize = 1f;
+    public string gameOverText = "Game over";
+
     enum State { Title, Playing, Over }
 
     class Orb { public Transform t; public int color; public bool bomb; public float size, age, phase, x0, speed, sway, swayRate; }
@@ -236,7 +240,7 @@ public class OrbGame : MonoBehaviour
         float hard = playing ? Mathf.Clamp01(playTime / 150) : 0;   // 0 at the start, 1 after two and a half minutes
         var o = new Orb
         {
-            size = Random.Range(1.0f, 1.45f) * Mathf.Lerp(1, 0.62f, hard),
+            size = Random.Range(1.0f, 1.45f) * Mathf.Lerp(1, 0.62f, hard) * Mathf.Clamp(orbSize, 0.3f, 3f),
             phase = Random.Range(0f, 6.3f),
             color = Random.Range(0, Palette.Length),
             speed = playing ? Random.Range(0.85f, 1.15f + hard * 0.35f) : 1,
@@ -468,7 +472,7 @@ public class OrbGame : MonoBehaviour
         float w = Mathf.Min(Screen.width - unit, unit * 10), h = unit * 9.5f;
         var panel = new Rect((Screen.width - w) / 2, (Screen.height - h) / 2 + (1 - k) * unit * 3, w, h);
         GUI.DrawTexture(panel, panelTex);
-        Text(new Rect(panel.x, panel.y + unit * 0.6f, w, unit), "Game over", mid, new Color(1, 1, 1, 0.7f));
+        Text(new Rect(panel.x, panel.y + unit * 0.6f, w, unit), gameOverText, mid, new Color(1, 1, 1, 0.7f));
         Text(new Rect(panel.x, panel.y + unit * 1.6f, w, unit * 2.2f), score.ToString(), Scaled(big, 1.5f), Color.white);
         if (newBest)
             Text(new Rect(panel.x, panel.y + unit * 3.9f, w, unit), "New high score!", mid, Color.Lerp(Gold, Color.white, 0.3f + 0.3f * Mathf.Sin(Time.time * 6)));
